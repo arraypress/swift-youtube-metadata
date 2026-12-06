@@ -155,9 +155,70 @@ public enum YouTubeSearch {
                     try await run(
                         url: url,
                         endpoint: .search,
-                        configuration: configuration
+                        configuration: configuration,
+                        items: \.videos
                     ) { video in
                         continuation.yield(video)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    // MARK: - Finding Channels
+
+    /// Searches YouTube for channels — the way to find a channel by its name.
+    ///
+    /// Names are not unique and handles are not guessable: `@futurescapes` is
+    /// an unrelated channel, while the ambient one called Futurescapes is
+    /// `@Futurescapes-SciFiAmbience`. This returns every match with its real
+    /// handle, channel ID and subscriber count, in YouTube's relevance order.
+    ///
+    /// ```swift
+    /// let hits = try await YouTubeSearch.channels("futurescapes", limit: 5)
+    /// for c in hits { print(c.title, c.handle ?? "", c.subscriberText ?? "") }
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - query: The search terms, usually the channel's name.
+    ///   - limit: Optional cap on results. Strongly advised.
+    ///   - configuration: Networking/politeness options.
+    /// - Returns: The matching channels, in result order.
+    /// - Throws: ``YouTubeSearchError`` on failure.
+    public static func channels(
+        _ query: String,
+        limit: Int? = nil,
+        configuration: Configuration = .default
+    ) async throws -> [SearchChannel] {
+        if let limit, limit <= 0 { return [] }
+        var result: [SearchChannel] = []
+        for try await channel in channelsStream(query, configuration: configuration) {
+            result.append(channel)
+            if let limit, result.count >= limit { break }
+        }
+        return result
+    }
+
+    /// Streams channel search results as each page arrives.
+    public static func channelsStream(
+        _ query: String,
+        configuration: Configuration = .default
+    ) -> AsyncThrowingStream<SearchChannel, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let url = try SearchURL.results(query: query, filters: SearchFilters(type: .channel))
+                    try await run(
+                        url: url,
+                        endpoint: .search,
+                        configuration: configuration,
+                        items: \.channels
+                    ) { channel in
+                        continuation.yield(channel)
                     }
                     continuation.finish()
                 } catch {
@@ -211,7 +272,8 @@ public enum YouTubeSearch {
                     try await run(
                         url: url,
                         endpoint: .browse,
-                        configuration: configuration
+                        configuration: configuration,
+                        items: \.videos
                     ) { video in
                         continuation.yield(video)
                     }
@@ -226,19 +288,21 @@ public enum YouTubeSearch {
 
     // MARK: - Engine
 
-    /// Bootstraps a results page and follows continuations until exhausted.
-    private static func run(
+    /// Bootstraps a results page and follows continuations until exhausted,
+    /// emitting the results `items` picks out of each page, de-duplicated by ID.
+    private static func run<Item: Identifiable>(
         url: URL,
         endpoint: InnerTubeSearchClient.Endpoint,
         configuration: Configuration,
-        emit: (SearchVideo) -> Void
-    ) async throws {
+        items: (SearchParser.Page) -> [Item],
+        emit: (Item) -> Void
+    ) async throws where Item.ID == String {
         let client = InnerTubeSearchClient(config: configuration)
         let boot = try await client.bootstrap(url: url, subject: url.absoluteString)
 
         var seen = Set<String>()
-        for video in boot.firstPage.videos where seen.insert(video.id).inserted {
-            emit(video)
+        for item in items(boot.firstPage) where seen.insert(item.id).inserted {
+            emit(item)
         }
 
         var token = boot.firstPage.nextToken
@@ -258,8 +322,8 @@ public enum YouTubeSearch {
             pages += 1
 
             var added = 0
-            for video in page.videos where seen.insert(video.id).inserted {
-                emit(video)
+            for item in items(page) where seen.insert(item.id).inserted {
+                emit(item)
                 added += 1
             }
 

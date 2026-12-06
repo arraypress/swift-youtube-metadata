@@ -213,6 +213,50 @@ final class YouTubeChannelTests: XCTestCase {
         XCTAssertEqual(info.isFamilySafe, true)
     }
 
+    /// The compact header (served to the library on some requests, 2026-12):
+    /// visible text "12.1M608" with icons for the nouns, which exist only in
+    /// the accessibility label. Before the fix both counts came back nil.
+    func testParseChannelInfoCompactHeader() throws {
+        let json: [String: Any] = [
+            "metadata": ["channelMetadataRenderer": [
+                "title": "Soothing Relaxation",
+                "externalId": "UCjzHeG1KWoonmf9d5KBvSiw",
+                "vanityChannelUrl": "http://www.youtube.com/@SoothingRelaxation"
+            ]],
+            "header": ["pageHeaderRenderer": ["content": ["pageHeaderViewModel": [
+                "metadata": ["contentMetadataViewModel": ["metadataRows": [
+                    ["metadataParts": [
+                        ["text": ["content": "@SoothingRelaxation"], "enableTruncation": true],
+                        [
+                            "text": [
+                                "content": "12.1M608",
+                                "attachmentRuns": [["startIndex": 5, "length": 0, "alignment": "ALIGNMENT_VERTICAL_CENTER"]]
+                            ],
+                            "accessibilityLabel": "12.1 million subscribers, 608 videos",
+                            "leadingIcon": ["height": 12, "width": 12]
+                        ]
+                    ]]
+                ]]]
+            ]]]]
+        ]
+        let info = try XCTUnwrap(ChannelParser.parseChannelInfo(json))
+        XCTAssertEqual(info.subscriberText, "12.1M subscribers")
+        XCTAssertEqual(info.videoCountText, "608 videos")
+    }
+
+    func testCompactCountTextsFallsBackToLabelWhenPiecesDoNotLineUp() {
+        // No icon offset: one visible piece, two label clauses.
+        XCTAssertEqual(
+            ChannelParser.compactCountTexts(content: "116K134", iconOffsets: [], label: "116 thousand subscribers, 134 videos"),
+            ["116 thousand subscribers", "134 videos"]
+        )
+        // Singular nouns come from the label.
+        XCTAssertEqual(
+            ChannelParser.compactCountTexts(content: "11", iconOffsets: [1], label: "1 subscriber, 1 video"),
+            ["1 subscriber", "1 video"]
+        )
+    }
+
     // MARK: - Video details
 
     func testVideoDetailsParser() throws {

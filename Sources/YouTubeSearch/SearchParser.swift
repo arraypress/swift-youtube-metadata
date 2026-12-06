@@ -7,12 +7,13 @@
 
 import Foundation
 
-/// Turns InnerTube search JSON into ``SearchVideo`` values.
+/// Turns InnerTube search JSON into ``SearchVideo`` and ``SearchChannel`` values.
 enum SearchParser {
 
     /// One page of results plus the token that fetches the next.
     struct Page {
         let videos: [SearchVideo]
+        var channels: [SearchChannel] = []
         let nextToken: String?
     }
 
@@ -33,7 +34,107 @@ enum SearchParser {
             videos.append(video)
         }
 
-        return Page(videos: videos, nextToken: continuationToken(in: root))
+        var channels: [SearchChannel] = []
+        var seenChannels = Set<String>()
+        // YouTube serves channel results in either shape, chosen per request.
+        let lockups = JSONNav.all("lockupViewModel", in: root).compactMap(parseChannelLockup)
+        let renderers = JSONNav.all("channelRenderer", in: root).compactMap(parseChannelRenderer)
+        for channel in lockups + renderers where seenChannels.insert(channel.id).inserted {
+            channels.append(channel)
+        }
+
+        return Page(videos: videos, channels: channels, nextToken: continuationToken(in: root))
+    }
+
+    // MARK: - Channel
+
+    /// Reads a channel result. Channel search returns `lockupViewModel`s with
+    /// `contentType == "LOCKUP_CONTENT_TYPE_CHANNEL"` and the channel ID in
+    /// `contentId`. The first metadata row holds the handle and subscriber
+    /// count (`"@Futurescapes-SciFiAmbience"`, `"105K subscribers"`); a row
+    /// marked `METADATA_ROW_CONTENT_TYPE_DESCRIPTION` holds the snippet.
+    static func parseChannelLockup(_ lockup: [String: Any]) -> SearchChannel? {
+        guard lockup["contentType"] as? String == "LOCKUP_CONTENT_TYPE_CHANNEL",
+              let id = lockup["contentId"] as? String, !id.isEmpty else { return nil }
+        let meta = JSONNav.first("lockupMetadataViewModel", in: lockup["metadata"]) as? [String: Any]
+        guard let title = JSONNav.text(meta?["title"]) else { return nil }
+
+        var handle: String?
+        var subscriberText: String?
+        var description: String?
+        let rows = JSONNav.first("metadataRows", in: meta?["metadata"]) as? [[String: Any]] ?? []
+        for row in rows {
+            let parts = row["metadataParts"] as? [[String: Any]] ?? []
+            let texts = parts.compactMap { JSONNav.text($0["text"]) }
+            if JSONNav.string("contentType", in: row["lockupContentMetadataRowExtension"]) == "METADATA_ROW_CONTENT_TYPE_DESCRIPTION" {
+                description = description ?? texts.joined(separator: " ")
+                continue
+            }
+            for (part, text) in zip(parts, texts) {
+                if handle == nil, text.hasPrefix("@") {
+                    handle = text
+                } else if subscriberText == nil, text.lowercased().contains("subscriber") {
+                    subscriberText = text
+                } else if subscriberText == nil,
+                          let label = part["accessibilityLabel"] as? String,
+                          label.lowercased().contains("subscriber") {
+                    // Icon-compacted text ("105K" beside a person icon): the
+                    // noun is only in the accessibility label.
+                    subscriberText = label
+                }
+            }
+        }
+
+        return SearchChannel(
+            id: id,
+            title: title,
+            handle: handle,
+            subscriberText: subscriberText,
+            description: description.map { $0.replacingOccurrences(of: "\u{00A0}", with: " ") },
+            thumbnailUrl: bestImage(in: lockup["contentImage"])
+        )
+    }
+
+    /// Reads a channel result in the older `channelRenderer` shape.
+    ///
+    /// Its field names don't match their contents: `subscriberCountText`
+    /// usually holds the handle (`"@cryochamberlabel"`) and `videoCountText`
+    /// the subscriber count (`"430K subscribers"`) — except on "- Topic"
+    /// channels, which have no handle and put the count in
+    /// `subscriberCountText`. So both are read and sorted by content.
+    static func parseChannelRenderer(_ renderer: [String: Any]) -> SearchChannel? {
+        guard let id = renderer["channelId"] as? String, !id.isEmpty,
+              let title = JSONNav.text(renderer["title"]) else { return nil }
+
+        var handle: String?
+        var subscriberText: String?
+        for text in [renderer["subscriberCountText"], renderer["videoCountText"]].compactMap(JSONNav.text) {
+            if handle == nil, text.hasPrefix("@") { handle = text }
+            else if subscriberText == nil, text.lowercased().contains("subscriber") { subscriberText = text }
+        }
+        if handle == nil,
+           let base = JSONNav.string("canonicalBaseUrl", in: renderer["navigationEndpoint"]),
+           base.hasPrefix("/@") {
+            handle = String(base.dropFirst()).removingPercentEncoding
+        }
+
+        return SearchChannel(
+            id: id,
+            title: title,
+            handle: handle,
+            subscriberText: subscriberText,
+            description: JSONNav.text(renderer["descriptionSnippet"]),
+            thumbnailUrl: bestThumbnail(in: renderer["thumbnail"]).map { $0.hasPrefix("//") ? "https:" + $0 : $0 }
+        )
+    }
+
+    /// The widest `sources` entry in a view-model image (avatars use
+    /// `sources` with `url`/`width`, not the older `thumbnails`).
+    private static func bestImage(in container: Any?) -> String? {
+        guard let sources = JSONNav.first("sources", in: container) as? [[String: Any]] else { return nil }
+        let widest = sources.max { (($0["width"] as? Int) ?? 0) < (($1["width"] as? Int) ?? 0) }
+        guard let url = widest?["url"] as? String else { return nil }
+        return url.hasPrefix("//") ? "https:" + url : url
     }
 
     // MARK: - Video

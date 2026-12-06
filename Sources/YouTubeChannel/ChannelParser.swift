@@ -217,11 +217,13 @@ enum ChannelParser {
         }
 
         // Subscriber / video counts live in the page header's metadata rows as
-        // rendered strings like "509M subscribers" / "993 videos".
+        // rendered strings like "509M subscribers" / "993 videos" — or, in the
+        // compact header YouTube also serves, as one icon-separated part (see
+        // `headerCountTexts`).
         var subscriberText: String?
         var videoCountText: String?
         if let header = JSONNav.first("pageHeaderViewModel", in: root) {
-            for text in metadataPartTexts(in: header) {
+            for text in headerCountTexts(in: header) {
                 let lower = text.lowercased()
                 if subscriberText == nil, lower.contains("subscriber") { subscriberText = text }
                 else if videoCountText == nil, lower.contains("video") { videoCountText = text }
@@ -241,5 +243,74 @@ enum ChannelParser {
             vanityUrl: vanity,
             isFamilySafe: cmr["isFamilySafe"] as? Bool
         )
+    }
+
+    /// The channel header's metadata texts, with the compact layout expanded.
+    ///
+    /// YouTube serves the channel header in two shapes, chosen per request:
+    /// - one part per count: `"12.1M subscribers"`, `"608 videos"`;
+    /// - one compact part whose visible text is `"12.1M608"`, with a person
+    ///   icon before it and a video icon (an `attachmentRun`) at index 5. The
+    ///   nouns exist only in `accessibilityLabel`:
+    ///   `"12.1 million subscribers, 608 videos"`.
+    ///
+    /// The compact part is returned as `["12.1M subscribers", "608 videos"]`
+    /// so both shapes read the same.
+    static func headerCountTexts(in header: Any?) -> [String] {
+        guard let rows = JSONNav.first("metadataRows", in: header) as? [Any] else { return [] }
+        var texts: [String] = []
+        for row in rows {
+            guard let parts = (row as? [String: Any])?["metadataParts"] as? [Any] else { continue }
+            for case let part as [String: Any] in parts {
+                let text = part["text"] as? [String: Any]
+                let content = text?["content"] as? String
+                let label = part["accessibilityLabel"] as? String
+                if let label, !namesCount(content), namesCount(label) {
+                    texts += compactCountTexts(
+                        content: content ?? "",
+                        iconOffsets: (text?["attachmentRuns"] as? [Any] ?? []).compactMap {
+                            ($0 as? [String: Any])?["startIndex"] as? Int
+                        },
+                        label: label
+                    )
+                } else if let content {
+                    texts.append(content)
+                }
+            }
+        }
+        return texts
+    }
+
+    private static func namesCount(_ text: String?) -> Bool {
+        guard let lower = text?.lowercased() else { return false }
+        return lower.contains("subscriber") || lower.contains("video")
+    }
+
+    /// Splits a compact count part into one text per count.
+    ///
+    /// The visible text is cut at the icon offsets (UTF-16, as the JSON gives
+    /// them) and each number takes its noun from the matching label clause, so
+    /// `"12.1M608"` + `"12.1 million subscribers, 608 videos"` gives
+    /// `["12.1M subscribers", "608 videos"]`. When the pieces don't line up
+    /// with the clauses, the label's clauses are returned as they are.
+    static func compactCountTexts(content: String, iconOffsets: [Int], label: String) -> [String] {
+        let clauses = label.components(separatedBy: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        let units = Array(content.utf16)
+        var numbers: [String] = []
+        var start = 0
+        for offset in iconOffsets.sorted() + [units.count] where offset > start && offset <= units.count {
+            numbers.append(String(decoding: units[start..<offset], as: UTF16.self))
+            start = offset
+        }
+        numbers = numbers.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+
+        guard numbers.count == clauses.count else { return clauses }
+        return zip(numbers, clauses).map { number, clause in
+            guard let noun = clause.split(separator: " ").last else { return clause }
+            return "\(number) \(noun)"
+        }
     }
 }

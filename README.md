@@ -5,7 +5,7 @@ A dependency-free Swift package for fetching YouTube data via YouTube's internal
 - **`YouTubeTranscript`** — video transcripts and rich metadata from a single call, with SRT/VTT export.
 - **`YouTubeComments`** — public comment downloads (with replies, hearts, pins, membership badges, and paid chips) from **videos and community posts**, exportable to CSV/TSV/JSON. See [Downloading comments](#downloading-comments-youtubecomments).
 - **`YouTubeChannel`** — enumerate a channel's uploads, Shorts, live streams, **playlists and community posts**, plus channel info, **playlist contents**, and exact per-video stats. See [Enumerating a channel](#enumerating-a-channel-youtubechannel).
-- **`YouTubeSearch`** — search YouTube site-wide or within one channel, with sort, upload-window and duration filters.
+- **`YouTubeSearch`** — search YouTube site-wide or within one channel, with sort, upload-window and duration filters, and **find channels by name** (real handle, channel ID and subscriber count for every match).
 
 Each target is self-contained and shares no code with the others, so you can depend on only what you need.
 
@@ -40,6 +40,12 @@ let recent = try await YouTubeSearch.videos(
     limit: 10
 )
 
+// Channels by name — handles can't be guessed (`@futurescapes` is an
+// unrelated channel; the ambient one is `@Futurescapes-SciFiAmbience`), so
+// search and pick the match
+let channels = try await YouTubeSearch.channels("futurescapes", limit: 5)
+// → Futurescapes · @Futurescapes-SciFiAmbience · 105K subscribers · UCDyghjHud0sexPHxs5qPXUQ
+
 // Within one channel — YouTube matches server-side, so this costs one page
 // instead of enumerating the channel and filtering locally
 let matches = try await YouTubeSearch.channel("@iJustine", query: "iphone", limit: 10)
@@ -50,7 +56,7 @@ let matches = try await YouTubeSearch.channel("@iJustine", query: "iphone", limi
 | `sortBy` | `.relevance` `.rating` `.uploadDate` `.viewCount` |
 | `uploadDate` | `.lastHour` `.today` `.thisWeek` `.thisMonth` `.thisYear` |
 | `duration` | `.short` `.medium` `.long` |
-| `type` | `.video` — see the warning on `ResultType`; only videos are parsed today |
+| `type` | `.video` — `videos()` returns videos only; use `channels()` to search channels |
 
 ## Playlists and posts (`YouTubeChannel`)
 

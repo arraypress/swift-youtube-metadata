@@ -38,12 +38,12 @@ public struct SearchFilters: Sendable, Equatable {
 
     /// What kind of result to return.
     ///
-    /// - Warning: Only ``video`` is parsed today. The other cases filter
-    ///   correctly server-side, but ``SearchParser`` reads `videoRenderer` and
-    ///   nothing else, so a channel or playlist search filters to results this
-    ///   library then discards — an empty array rather than an error. They are
-    ///   kept here because the wire values are part of the format, but do not
-    ///   use them until there are models to receive them.
+    /// - Warning: ``YouTubeSearch/videos(_:filters:limit:configuration:)``
+    ///   returns videos only, so with ``channel``, ``playlist`` or ``movie``
+    ///   it returns an empty array rather than an error. To search channels
+    ///   use ``YouTubeSearch/channels(_:limit:configuration:)``; playlists and
+    ///   movies have no model yet. The wire values are kept because they are
+    ///   part of the format.
     public enum ResultType: Int, Sendable, CaseIterable, Codable {
         case video = 1
         case channel = 2
