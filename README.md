@@ -46,6 +46,10 @@ let recent = try await YouTubeSearch.videos(
 let channels = try await YouTubeSearch.channels("futurescapes", limit: 5)
 // → Futurescapes · @Futurescapes-SciFiAmbience · 105K subscribers · UCDyghjHud0sexPHxs5qPXUQ
 
+// Counts are also numbers, for sorting and filtering (as exact as YouTube's
+// rounding): subscriberCount 105_000. ChannelInfo has subscriberCount and videoCount too.
+let biggest = channels.max { ($0.subscriberCount ?? 0) < ($1.subscriberCount ?? 0) }
+
 // Within one channel — YouTube matches server-side, so this costs one page
 // instead of enumerating the channel and filtering locally
 let matches = try await YouTubeSearch.channel("@iJustine", query: "iphone", limit: 10)
